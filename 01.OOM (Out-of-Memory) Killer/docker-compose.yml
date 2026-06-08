@@ -1,0 +1,28 @@
+ 
+# ISSUE: OOM (Out-of-Memory) Killer - Container killed due to memory exhaustion
+# The container below has a hard memory limit of 64MB but runs a process
+# that intentionally allocates more memory, triggering the OOM killer.
+
+services:
+  oom-victim:
+    image: python:3.11-slim
+    container_name: oom_victim
+    mem_limit: 64m
+    memswap_limit: 64m   # disable swap so OOM triggers quickly
+    command:
+      - python3
+      - -c
+      - |
+        import time, sys
+        print('Starting memory hog...', flush=True)
+        data = []
+        for i in range(1000):
+            data.append('X' * 1024 * 1024)  # allocate 1MB per iteration
+            print(f'Allocated {i+1} MB', flush=True)
+            time.sleep(0.1)
+    restart: "no"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

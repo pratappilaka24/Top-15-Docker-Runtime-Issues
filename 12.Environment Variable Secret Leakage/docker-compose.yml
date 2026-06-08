@@ -1,0 +1,58 @@
+ 
+# ISSUE: Environment Variable Secret Leakage
+# Secrets passed as environment variables are visible in:
+# - docker inspect output
+# - /proc/<pid>/environ inside the container
+# - docker history (if set in Dockerfile via ENV)
+# - docker ps (if echoed to stdout)
+# This is a critical security issue in production environments.
+
+services:
+  # BAD: Secrets as plain environment variables
+  insecure-app:
+    image: python:3.11-slim
+    container_name: insecure_app
+    environment:
+      DB_PASSWORD: "superSecretPassword123!"    # 🚨 Visible in docker inspect
+      API_KEY: "sk-prod-abc123xyz789secret"     # 🚨 Visible in /proc/environ
+      STRIPE_KEY: "sk_live_verySecretStripeKey" # 🚨 Logged if printed
+    command:
+      - python3
+      - -c
+      - |
+        import os, time
+        print('App started with environment variables', flush=True)
+        # Accidentally logging secrets (common mistake)
+        print(f'Connecting to DB...', flush=True)
+        # Note: never print os.environ['DB_PASSWORD'] in production!
+        while True:
+            print('App running...', flush=True)
+            time.sleep(5)
+    restart: "no"
+
+  # BETTER: Using Docker secrets (requires swarm mode)
+  # Using file-mounted secrets as alternative
+  secure-app:
+    image: python:3.11-slim
+    container_name: secure_app
+    environment:
+      DB_PASSWORD_FILE: /run/secrets/db_password  # Points to file, not value
+    command:
+      - python3
+      - -c
+      - |
+        import os, time
+        # Read secret from file instead of env var
+        secret_file = os.environ.get('DB_PASSWORD_FILE', '')
+        if secret_file and os.path.exists(secret_file):
+            with open(secret_file) as f:
+                password = f.read().strip()
+            print(f'Loaded password from file (length={len(password)})', flush=True)
+        else:
+            print('No secret file found', flush=True)
+        while True:
+            print('Secure app running...', flush=True)
+            time.sleep(5)
+    volumes:
+      - ./secrets:/run/secrets:ro   # Mount secrets directory
+    restart: "no"

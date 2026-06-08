@@ -1,0 +1,60 @@
+ 
+# ISSUE: Zombie Processes — PID 1 Doesn't Reap Child Processes
+# When a container's PID 1 is a shell script or application (not an init system),
+# child processes that exit become zombies because no one calls wait() on them.
+# This leaks PID table entries and can eventually crash the container.
+
+services:
+  # BAD: Shell script as PID 1 — creates zombies
+  zombie-factory:
+    image: python:3.11-slim
+    container_name: zombie_factory
+    # Shell is PID 1, spawning children that become zombies
+    command:
+      - bash
+      - -c
+      - |
+        echo 'Starting zombie factory (PID 1 = bash, no reaping)...'
+        while true; do
+          # Spawn child, it exits, becomes zombie (Z state)
+          python3 -c 'import time; time.sleep(1)' &
+          echo "Spawned child PID: $$!"
+          sleep 2
+        done
+    restart: "no"
+
+  # GOOD: Using tini as PID 1 — proper zombie reaping
+  zombie-free:
+    image: python:3.11-slim
+    container_name: zombie_free
+    # Install tini and use it as PID 1
+    entrypoint: ["/usr/bin/tini", "--"]
+    command:
+      - bash
+      - -c
+      - |
+        echo 'Starting with tini as PID 1 (proper reaping)...'
+        while true; do
+          python3 -c 'import time; time.sleep(1)' &
+          echo "Spawned child PID: $$!"
+          sleep 2
+        done
+    restart: "no"
+
+  # ALSO GOOD: Using --init flag (equivalent to tini)
+  # In docker-compose, use init: true
+  zombie-free-init:
+    image: python:3.11-slim
+    container_name: zombie_free_init
+    init: true    # Docker will use tini as PID 1
+    command:
+      - bash
+      - -c
+      - |
+        echo 'Starting with Docker init (tini)...'
+        while true; do
+          python3 -c 'import time; time.sleep(1)' &
+          echo "Spawned child PID: $$!"
+          sleep 2
+        done
+    restart: "no"

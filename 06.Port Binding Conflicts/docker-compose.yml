@@ -1,0 +1,32 @@
+ 
+# ISSUE: Port Binding Conflicts — Container fails to start because port already in use
+# A container tries to bind a port that is already in use by another
+# process or container on the host. Very common in production with
+# multiple services sharing a host.
+
+services:
+  # First instance — will claim port 8080
+  app-instance-1:
+    image: nginx:alpine
+    container_name: app_instance_1
+    ports:
+      - "8080:80"
+    restart: "no"
+
+  # Second instance — will FAIL because 8080 is already taken by instance-1
+  app-instance-2:
+    image: nginx:alpine
+    container_name: app_instance_2
+    ports:
+      - "8080:80"    # CONFLICT with app-instance-1
+    restart: "no"
+    depends_on:
+      - app-instance-1
+
+  # This one will succeed — uses a different port
+  app-instance-3:
+    image: nginx:alpine
+    container_name: app_instance_3
+    ports:
+      - "8081:80"    # No conflict
+    restart: "no"

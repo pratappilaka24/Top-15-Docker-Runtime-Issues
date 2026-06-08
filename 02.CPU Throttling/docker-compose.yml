@@ -1,0 +1,44 @@
+ 
+# ISSUE: CPU Throttling — Container CPU severely throttled causing latency spikes
+# The app service is CPU-bound but limited to a very small CPU quota.
+# This causes the container to be throttled by the CFS scheduler,
+# producing high response latency even when the host has idle CPUs.
+
+services:
+  cpu-throttled-app:
+    image: python:3.11-slim
+    container_name: cpu_throttled_app
+    cpus: "0.1"            # Only 10% of 1 CPU — will cause severe throttling
+    cpu_shares: 512        # Relative weight (default 1024)
+    command:
+      - python3
+      - -c
+      - |
+        import time, math
+        print('Starting CPU-intensive workload...', flush=True)
+        start = time.time()
+        while True:
+            # Simulate CPU-bound work (math operations)
+            result = sum(math.sqrt(i) for i in range(100000))
+            elapsed = time.time() - start
+            print(f'Iteration done in {elapsed:.3f}s | result={result:.2f}', flush=True)
+            start = time.time()
+    restart: "no"
+
+  # This companion service shows what normal (unlimited) looks like
+  cpu-unlimited-app:
+    image: python:3.11-slim
+    container_name: cpu_unlimited_app
+    command:
+      - python3
+      - -c
+      - |
+        import time, math
+        print('Starting CPU-intensive workload (unlimited)...', flush=True)
+        start = time.time()
+        while True:
+            result = sum(math.sqrt(i) for i in range(100000))
+            elapsed = time.time() - start
+            print(f'Iteration done in {elapsed:.3f}s | result={result:.2f}', flush=True)
+            start = time.time()
+    restart: "no"

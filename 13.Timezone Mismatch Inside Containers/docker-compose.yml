@@ -1,0 +1,90 @@
+ 
+# ISSUE: Time/Clock Drift & Timezone Mismatch Inside Containers
+# Containers inherit the host clock but timezone may differ.
+# This causes: JWT token validation failures, SSL cert errors,
+# log timestamp confusion, cron job misfires, and distributed
+# system timestamp mismatches.
+
+services:
+  # BAD: Container with wrong/missing timezone
+  app-no-tz:
+    image: python:3.11-slim
+    container_name: app_no_tz
+    # No TZ environment variable — defaults to UTC regardless of host timezone
+    command:
+      - python3
+      - -c
+      - |
+        import datetime, time
+        while True:
+            utc_time = datetime.datetime.utcnow()
+            local_time = datetime.datetime.now()
+            print(f'UTC time:   {utc_time}', flush=True)
+            print(f'Local time: {local_time}', flush=True)
+            import os
+            tz = os.environ.get('TZ', 'NOT SET')
+            print(f'TZ env var: {tz}', flush=True)
+            print('---', flush=True)
+            time.sleep(5)
+    restart: "no"
+
+  # BETTER: Container with explicit timezone
+  app-with-tz:
+    image: python:3.11-slim
+    container_name: app_with_tz
+    environment:
+      TZ: "America/New_York"    # Explicit timezone
+    command:
+      - python3
+      - -c
+      - |
+        import datetime, time, os
+        while True:
+            utc_time = datetime.datetime.utcnow()
+            # With TZ set, time.localtime() respects it
+            local_time = time.strftime('%Y-%m-%d %H:%M:%S %Z')
+            print(f'UTC time:   {utc_time}', flush=True)
+            print(f'Local time: {local_time}', flush=True)
+            print(f'TZ: {os.environ.get("TZ")}', flush=True)
+            print('---', flush=True)
+            time.sleep(5)
+    restart: "no"
+
+  # BEST: Mount host timezone file + set TZ env
+  app-host-tz:
+    image: python:3.11-slim
+    container_name: app_host_tz
+    environment:
+      TZ: "America/Chicago"
+    volumes:
+      - /etc/localtime:/etc/localtime:ro    # Mount host timezone
+      - /usr/share/zoneinfo:/usr/share/zoneinfo:ro   # Timezone database
+    command:
+      - python3
+      - -c
+      - |
+        import datetime, time, os
+        while True:
+            local_time = time.strftime('%Y-%m-%d %H:%M:%S %Z %z')
+            print(f'Local: {local_time}', flush=True)
+            print(f'UTC:   {datetime.datetime.utcnow()}', flush=True)
+            print('---', flush=True)
+            time.sleep(5)
+    restart: "no"
+
+  # Clock drift demonstrator — shows why NTP matters
+  clock-checker:
+    image: debian:12-slim
+    container_name: clock_checker
+    command:
+      - bash
+      - -c
+      - |
+        apt-get update -qq && apt-get install -y -qq ntpdate curl 2>/dev/null || true
+        while true; do
+          HOST_TIME=$(date -u +%s)
+          echo "Container clock (UTC epoch): ${HOST_TIME}"
+          echo "Container datetime: $(date -u)"
+          sleep 5
+        done
+    restart: "no"

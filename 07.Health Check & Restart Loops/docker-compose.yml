@@ -1,0 +1,64 @@
+ 
+# ISSUE: Health Check Failures & Restart Loops (CrashLoopBackOff equivalent)
+# Container health checks fail causing repeated restarts.
+# In production this can cascade into thundering herd problems
+# or exhaust restart budgets.
+
+services:
+  # App with a health check that will always fail
+  unhealthy-app:
+    image: python:3.11-slim
+    container_name: unhealthy_app
+    command:
+      - python3
+      - -c
+      - |
+        import http.server, threading, time, random
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                # Simulate flapping: fails 80% of the time
+                if random.random() < 0.8:
+                    self.send_response(500)
+                    self.end_headers()
+                    self.wfile.write(b'Error')
+                else:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'OK')
+            def log_message(self, *args): pass
+        print('Starting unhealthy server...', flush=True)
+        server = http.server.HTTPServer(('0.0.0.0', 8080), Handler)
+        server.serve_forever()
+    ports:
+      - "8090:8080"
+    healthcheck:
+      test: ["CMD", "python3", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    restart: on-failure
+
+  # App that starts slowly — health check times out during startup
+  slow-start-app:
+    image: python:3.11-slim
+    container_name: slow_start_app
+    command:
+      - python3
+      - -c
+      - |
+        import http.server, time
+        print('Initializing... (takes 30 seconds)', flush=True)
+        time.sleep(30)   # Slow initialization
+        print('Starting server', flush=True)
+        server = http.server.HTTPServer(('0.0.0.0', 8080), http.server.BaseHTTPRequestHandler)
+        server.serve_forever()
+    healthcheck:
+      test: ["CMD", "python3", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8080/')"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 5s    # Too short — should be at least 35s
+    restart: "no"

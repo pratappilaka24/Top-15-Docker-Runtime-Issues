@@ -1,0 +1,46 @@
+ 
+# ISSUE: Disk I/O Exhaustion — Container saturating disk causing host-wide slowness
+# A container writing unbounded logs/data can saturate disk I/O,
+# impacting ALL other containers and host processes.
+
+services:
+  io-hog:
+    image: debian:12-slim
+    container_name: io_hog
+    command:
+      - bash
+      - -c
+      - |
+        echo 'Starting disk I/O saturation test...'
+        mkdir -p /data
+        while true; do
+          dd if=/dev/urandom of=/data/testfile bs=1M count=100 oflag=dsync 2>&1
+          echo 'Write cycle done'
+          rm -f /data/testfile
+        done
+    volumes:
+      - io_hog_data:/data
+    # No blkio limits — will saturate disk
+    restart: "no"
+
+  # Victim: normal app that suffers due to I/O contention
+  normal-app:
+    image: debian:12-slim
+    container_name: normal_app
+    command:
+      - bash
+      - -c
+      - |
+        while true; do
+          start=$$(date +%s%N)
+          echo 'test data' > /tmp/test.txt
+          sync
+          end=$$(date +%s%N)
+          elapsed=$$(( (end - start) / 1000000 ))
+          echo "Write latency: $${elapsed}ms"
+          sleep 1
+        done
+    restart: "no"
+
+volumes:
+  io_hog_data:

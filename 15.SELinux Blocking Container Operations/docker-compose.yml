@@ -1,0 +1,101 @@
+ 
+# ISSUE: SELinux Blocking Container Operations on RHEL 10
+# SELinux (Security-Enhanced Linux) is always enforcing on RHEL by default.
+# Containers accessing host resources, devices, or special filesystem paths
+# will be silently blocked by SELinux — the container sees "Permission denied"
+# but the real cause is a SELinux AVC (Access Vector Cache) denial.
+# This is the #1 source of confusion for newcomers to RHEL containers.
+
+services:
+  # Scenario A: Container trying to access host's /proc (blocked by SELinux)
+  app-proc-access:
+    image: python:3.11-slim
+    container_name: app_proc_access
+    volumes:
+      - /proc/1:/host-proc:ro    # Accessing host PID 1 /proc — SELinux may block
+    command:
+      - python3
+      - -c
+      - |
+        import os, time
+        while True:
+            try:
+                contents = os.listdir('/host-proc')
+                print(f'Host proc contents: {contents[:5]}...', flush=True)
+            except PermissionError as e:
+                print(f'SELinux blocked: {e}', flush=True)
+            except Exception as e:
+                print(f'Error: {e}', flush=True)
+            time.sleep(3)
+    restart: "no"
+
+  # Scenario B: Container writing to bind-mount without SELinux label
+  app-bind-mount:
+    image: python:3.11-slim
+    container_name: app_bind_mount
+    volumes:
+      - /tmp/selinux-test:/data    # No :z/:Z — SELinux may block writes on RHEL
+    command:
+      - python3
+      - -c
+      - |
+        import os, time
+        os.makedirs('/data', exist_ok=True)
+        i = 0
+        while True:
+            try:
+                with open(f'/data/file_{i}.txt', 'w') as f:
+                    f.write(f'data {i}')
+                print(f'Write SUCCESS: file_{i}.txt', flush=True)
+            except PermissionError as e:
+                print(f'Write FAILED (SELinux?): {e}', flush=True)
+            i += 1
+            time.sleep(2)
+    restart: "no"
+
+  # Scenario C: Correct approach with SELinux labels
+  app-correct-selinux:
+    image: python:3.11-slim
+    container_name: app_correct_selinux
+    volumes:
+      - /tmp/selinux-correct:/data:z    # :z sets shared container_file_t label
+    command:
+      - python3
+      - -c
+      - |
+        import os, time
+        os.makedirs('/data', exist_ok=True)
+        i = 0
+        while True:
+            try:
+                with open(f'/data/correct_{i}.txt', 'w') as f:
+                    f.write(f'data {i}')
+                print(f'Write SUCCESS (with :z label): correct_{i}.txt', flush=True)
+            except PermissionError as e:
+                print(f'Write FAILED: {e}', flush=True)
+            i += 1
+            time.sleep(2)
+    restart: "no"
+
+  # SELinux audit log monitor
+  selinux-monitor:
+    image: fedora:39
+    container_name: selinux_monitor
+    privileged: true    # Needed to read audit logs
+    volumes:
+      - /var/log/audit:/audit:ro
+    command:
+      - bash
+      - -c
+      - |
+        echo '=== SELinux Audit Monitor ==='
+        echo 'Monitoring for AVC denials...'
+        if [ -f /audit/audit.log ]; then
+          tail -f /audit/audit.log | grep -i 'avc\|denied' || true
+        else
+          echo 'Audit log not accessible. Run on RHEL host:'
+          echo 'sudo ausearch -m avc -ts recent'
+          echo 'sudo tail -f /var/log/audit/audit.log | grep denied'
+          tail -f /dev/null
+        fi
+    restart: "no"

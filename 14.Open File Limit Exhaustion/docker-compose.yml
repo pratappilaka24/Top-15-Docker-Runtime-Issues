@@ -1,0 +1,80 @@
+ 
+# ISSUE: File Descriptor / Open File Limit Exhaustion
+# Containers (and the host) have limits on open file descriptors.
+# Applications with connection leaks or high concurrency can hit
+# ulimit/nofile limits causing "Too many open files" errors.
+# This kills databases, web servers, and any networked application.
+
+services:
+  # App that leaks file descriptors
+  fd-leaker:
+    image: python:3.11-slim
+    container_name: fd_leaker
+    # Default nofile ulimit (usually 1024 or 65536 in containers)
+    command:
+      - python3
+      - -c
+      - |
+        import time, socket, os, resource
+
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        print(f'FD limits: soft={soft}, hard={hard}', flush=True)
+
+        open_files = []
+        open_sockets = []
+
+        print('Leaking file descriptors...', flush=True)
+        count = 0
+        while True:
+            try:
+                # Open files without closing (leak!)
+                f = open(f'/tmp/leak_{count}.tmp', 'w')
+                open_files.append(f)
+
+                # Open sockets without closing (leak!)
+                s = socket.socket()
+                open_sockets.append(s)
+
+                count += 1
+                current_fds = len(os.listdir('/proc/self/fd'))
+                print(f'Open FDs: {current_fds}, Files: {len(open_files)}, Sockets: {len(open_sockets)}', flush=True)
+                time.sleep(0.1)
+            except OSError as e:
+                print(f'ERROR (Too many open files): {e}', flush=True)
+                print(f'Final FD count: {len(os.listdir("/proc/self/fd"))}', flush=True)
+                time.sleep(10)
+    ulimits:
+      nofile:
+        soft: 256    # Very low limit to trigger quickly
+        hard: 256
+    restart: "no"
+
+  # App showing how to check and handle FD limits
+  fd-monitor:
+    image: python:3.11-slim
+    container_name: fd_monitor
+    command:
+      - python3
+      - -c
+      - |
+        import os, resource, time
+
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        print(f'FD limits: soft={soft}, hard={hard}', flush=True)
+
+        while True:
+            # Count current open FDs
+            try:
+                fds = len(os.listdir('/proc/self/fd'))
+                usage_pct = (fds / soft) * 100
+                print(f'Open FDs: {fds}/{soft} ({usage_pct:.1f}%)', flush=True)
+                if usage_pct > 80:
+                    print('WARNING: FD usage above 80%!', flush=True)
+            except Exception as e:
+                print(f'Error: {e}', flush=True)
+            time.sleep(3)
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    restart: "no"

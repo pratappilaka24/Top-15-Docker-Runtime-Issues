@@ -1,0 +1,61 @@
+ 
+# ISSUE: Volume Permission Denied — Container cannot write to mounted volume
+# Common in RHEL 10 due to SELinux labels and UID/GID mismatch
+# between the container process user and the host directory owner.
+
+services:
+  # Scenario A: SELinux label mismatch (most common on RHEL)
+  app-selinux-issue:
+    image: nginx:alpine
+    container_name: app_selinux_issue
+    volumes:
+      - /tmp/nginx-data-nolabel:/usr/share/nginx/html:ro   # Missing :z or :Z label
+    command: ["nginx", "-g", "daemon off;"]
+    restart: "no"
+
+  # Scenario B: UID mismatch — container runs as non-root but host dir owned by root
+  app-uid-mismatch:
+    image: python:3.11-slim
+    container_name: app_uid_mismatch
+    user: "1001:1001"    # Run as non-root user
+    volumes:
+      - /tmp/app-data-root:/data    # Will be created as root on host
+    command:
+      - python3
+      - -c
+      - |
+        import os, time
+        while True:
+            try:
+                with open('/data/test.txt', 'w') as f:
+                    f.write('hello')
+                print('Write SUCCESS', flush=True)
+            except PermissionError as e:
+                print(f'PERMISSION DENIED: {e}', flush=True)
+            time.sleep(3)
+    restart: "no"
+
+  # Scenario C: Named volume — correct approach for reference
+  app-correct:
+    image: python:3.11-slim
+    container_name: app_correct
+    user: "1001:1001"
+    volumes:
+      - app-correct-data:/data     # Named volume, Docker manages permissions
+    command:
+      - python3
+      - -c
+      - |
+        import os, time
+        while True:
+            try:
+                with open('/data/test.txt', 'w') as f:
+                    f.write('hello')
+                print('Write SUCCESS (named volume)', flush=True)
+            except PermissionError as e:
+                print(f'PERMISSION DENIED: {e}', flush=True)
+            time.sleep(3)
+    restart: "no"
+
+volumes:
+  app-correct-data:

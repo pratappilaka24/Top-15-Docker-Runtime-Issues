@@ -1,0 +1,50 @@
+ 
+# ISSUE: Docker Socket Exposure — Critical Security Risk
+# Mounting /var/run/docker.sock inside a container gives it full
+# root access to the host. This is a severe production security issue
+# often introduced accidentally (e.g., CI runners, portainer, watchtower).
+
+services:
+  # DANGEROUS: Container with Docker socket — effectively root on host
+  socket-exposed-app:
+    image: docker:24-cli
+    container_name: socket_exposed_app
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock   # 🚨 DANGEROUS
+    command:
+      - sh
+      - -c
+      - |
+        echo '=== Demonstrating socket exposure danger ==='
+        echo 'Listing host containers from inside container:'
+        docker ps
+        echo ''
+        echo 'Host info accessible:'
+        docker info | grep -E 'Server|Operating|Architecture|CPUs|Memory'
+        echo ''
+        echo 'All host images:'
+        docker images --format 'table {{.Repository}}\t{{.Tag}}\t{{.Size}}'
+        echo ''
+        echo 'This container has FULL ROOT access to the host via the socket!'
+        tail -f /dev/null
+    restart: "no"
+
+  # SAFE ALTERNATIVE: Using Docker-in-Docker (dind) for CI workloads
+  # This is isolated and doesn't expose the host socket
+  dind-alternative:
+    image: docker:24-dind
+    container_name: dind_alternative
+    privileged: true    # Required for DinD only
+    environment:
+      DOCKER_TLS_CERTDIR: ""    # Disable TLS for demo
+    command:
+      - sh
+      - -c
+      - |
+        dockerd-entrypoint.sh &
+        sleep 5
+        echo '=== Docker-in-Docker: Isolated Docker daemon ==='
+        docker run --rm hello-world
+        echo 'DinD cannot see host containers!'
+        tail -f /dev/null
+    restart: "no"

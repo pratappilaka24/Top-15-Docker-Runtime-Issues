@@ -1,0 +1,87 @@
+ 
+# ISSUE: Network MTU Mismatch — Silent packet loss causing intermittent failures
+# When Docker's default MTU (1500) doesn't match the physical network MTU
+# (e.g., VPN uses 1450, cloud uses 9000 for jumbo frames), large packets
+# get silently dropped causing intermittent connection failures and slowness.
+
+services:
+  # Service A: Uses correct MTU matching the network
+  service-correct-mtu:
+    image: python:3.11-slim
+    container_name: service_correct_mtu
+    command:
+      - python3
+      - -c
+      - |
+        import http.server, json
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                # Return large response to trigger MTU issues
+                data = 'X' * 10000
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data.encode())
+            def log_message(self, *args): pass
+        print('Service A running on :8080', flush=True)
+        http.server.HTTPServer(('0.0.0.0', 8080), Handler).serve_forever()
+    networks:
+      - correct-mtu-net
+
+  # Service B: Client testing the connection
+  service-client:
+    image: python:3.11-slim
+    container_name: service_client
+    command:
+      - python3
+      - -c
+      - |
+        import urllib.request, time, sys
+
+        def test_request(url, label):
+            start = time.time()
+            try:
+                with urllib.request.urlopen(url, timeout=5) as r:
+                    data = r.read()
+                    elapsed = (time.time() - start) * 1000
+                    print(f'{label}: OK {len(data)} bytes in {elapsed:.1f}ms', flush=True)
+            except Exception as e:
+                print(f'{label}: FAILED - {e}', flush=True)
+
+        while True:
+            test_request('http://service-correct-mtu:8080/', 'Correct MTU')
+            time.sleep(2)
+    networks:
+      - correct-mtu-net
+    depends_on:
+      - service-correct-mtu
+
+  # MTU diagnostic service
+  mtu-diagnostics:
+    image: debian:12-slim
+    container_name: mtu_diagnostics
+    command:
+      - bash
+      - -c
+      - |
+        apt-get update -qq && apt-get install -y -qq iproute2 iputils-ping 2>/dev/null
+        echo '=== Network Interface MTU Values ==='
+        ip link show
+        echo ''
+        echo '=== Route Table ==='
+        ip route
+        echo ''
+        echo '=== Testing MTU sizes with ping ==='
+        for size in 1400 1450 1472 1500; do
+          ping -c 1 -M do -s $$size 8.8.8.8 2>&1 | head -2 || true
+          echo 'Tested MTU size: '$$size
+        done
+        tail -f /dev/null
+    networks:
+      - correct-mtu-net
+
+networks:
+  correct-mtu-net:
+    driver: bridge
+    driver_opts:
+      com.docker.network.driver.mtu: "1450"   # Set MTU explicitly (common for VPN/cloud)

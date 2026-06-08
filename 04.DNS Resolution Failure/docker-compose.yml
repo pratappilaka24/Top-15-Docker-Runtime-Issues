@@ -1,0 +1,71 @@
+ 
+# ISSUE: DNS Resolution Failure Inside Containers
+# Containers cannot resolve external hostnames or inter-service names.
+# This simulates a broken DNS configuration scenario common in air-gapped
+# environments, custom networks, or after network configuration changes.
+
+services:
+  # Broken: uses a non-existent DNS server
+  app-broken-dns:
+    image: python:3.11-slim
+    container_name: app_broken_dns
+    dns:
+      - 192.0.2.1        # TEST-NET — unreachable DNS server (simulates broken DNS)
+    dns_search:
+      - internal.example.com
+    command:
+      - python3
+      - -c
+      - |
+        import socket, time
+        while True:
+            try:
+                ip = socket.gethostbyname('google.com')
+                print(f'Resolved google.com -> {ip}', flush=True)
+            except Exception as e:
+                print(f'DNS FAILED: {e}', flush=True)
+            try:
+                ip = socket.gethostbyname('db')
+                print(f'Resolved db -> {ip}', flush=True)
+            except Exception as e:
+                print(f'Service DNS FAILED: {e}', flush=True)
+            time.sleep(3)
+    networks:
+      - app-net
+    restart: "no"
+
+  # Working: uses correct DNS
+  app-working-dns:
+    image: python:3.11-slim
+    container_name: app_working_dns
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    command:
+      - python3
+      - -c
+      - |
+        import socket, time
+        while True:
+            try:
+                ip = socket.gethostbyname('google.com')
+                print(f'Resolved google.com -> {ip}', flush=True)
+            except Exception as e:
+                print(f'DNS FAILED: {e}', flush=True)
+            time.sleep(3)
+    networks:
+      - app-net
+    restart: "no"
+
+  # Database service to test inter-container DNS
+  db:
+    image: postgres:15-alpine
+    container_name: db
+    environment:
+      POSTGRES_PASSWORD: secret
+    networks:
+      - app-net
+
+networks:
+  app-net:
+    driver: bridge
