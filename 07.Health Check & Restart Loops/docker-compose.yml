@@ -13,31 +13,54 @@ services:
       - python3
       - -c
       - |
-        import http.server, threading, time, random
+        import http.server, random
+
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                # Simulate flapping: fails 80% of the time
-                if random.random() < 0.8:
-                    self.send_response(500)
-                    self.end_headers()
-                    self.wfile.write(b'Error')
-                else:
-                    self.send_response(200)
-                    self.end_headers()
-                    self.wfile.write(b'OK')
-            def log_message(self, *args): pass
+                print(f'HTTP GET {self.path}', flush=True)
+                if self.path == '/health':
+                    if random.random() < 0.8:
+                        self.send_response(500)
+                        self.end_headers()
+                        self.wfile.write(b'health check failed')
+                    else:
+                        self.send_response(200)
+                        self.end_headers()
+                        self.wfile.write(b'health check ok')
+                    return
+
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'OK')
+
+            def log_message(self, format, *args):
+                print(f'HTTP {format % args}', flush=True)
+
         print('Starting unhealthy server...', flush=True)
         server = http.server.HTTPServer(('0.0.0.0', 8080), Handler)
         server.serve_forever()
     ports:
       - "8090:8080"
     healthcheck:
-      test: ["CMD", "python3", "-c",
-             "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
-      interval: 5s
+      test:
+        - CMD-SHELL
+        - |
+          python3 - <<'PY'
+          import sys
+          import urllib.request
+          try:
+              with urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2) as response:
+                  body = response.read().decode('utf-8', 'ignore')
+                  print(f'healthcheck ok: {response.status} {body}')
+                  sys.exit(0 if response.status < 400 else 1)
+          except Exception as exc:
+              print(f'healthcheck failed: {exc}', file=sys.stderr)
+              sys.exit(1)
+          PY
+      interval: 3s
       timeout: 3s
-      retries: 3
-      start_period: 10s
+      retries: 2
+      start_period: 5s
     restart: on-failure
 
   # App that starts slowly — health check times out during startup
@@ -49,16 +72,46 @@ services:
       - -c
       - |
         import http.server, time
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                print(f'HTTP GET {self.path}', flush=True)
+                if self.path == '/health':
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b'health check ok')
+                    return
+
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'OK')
+
+            def log_message(self, format, *args):
+                print(f'HTTP {format % args}', flush=True)
+
         print('Initializing... (takes 30 seconds)', flush=True)
         time.sleep(30)   # Slow initialization
         print('Starting server', flush=True)
-        server = http.server.HTTPServer(('0.0.0.0', 8080), http.server.BaseHTTPRequestHandler)
+        server = http.server.HTTPServer(('0.0.0.0', 8080), Handler)
         server.serve_forever()
     healthcheck:
-      test: ["CMD", "python3", "-c",
-             "import urllib.request; urllib.request.urlopen('http://localhost:8080/')"]
-      interval: 5s
-      timeout: 3s
-      retries: 3
-      start_period: 5s    # Too short — should be at least 35s
+      test:
+        - CMD-SHELL
+        - |
+          python3 - <<'PY'
+          import sys
+          import urllib.request
+          try:
+              with urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2) as response:
+                  body = response.read().decode('utf-8', 'ignore')
+                  print(f'healthcheck ok: {response.status} {body}')
+                  sys.exit(0 if response.status < 400 else 1)
+          except Exception as exc:
+              print(f'healthcheck failed: {exc}', file=sys.stderr)
+              sys.exit(1)
+          PY
+      interval: 3s
+      timeout: 2s
+      retries: 2
+      start_period: 5s
     restart: "no"
